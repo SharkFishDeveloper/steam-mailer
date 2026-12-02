@@ -17,6 +17,12 @@ export async function POST(req: NextRequest) {
 
         const notifyForGames: GAME[] = [];
 
+        // Calculate the date 5 days ago
+        const now = new Date();
+        const fiveDaysAgo = new Date(
+            now.getTime() - 5 * 24 * 60 * 60 * 1000
+        );
+
         all_games.forEach((game) => {
             if (!game || game.prices.length === 0) return;
 
@@ -25,30 +31,37 @@ export async function POST(req: NextRequest) {
             const currentPrice = Number(latestPrice.price) / 100;
             const targetPrice = Number(game.price_required);
 
-            const today = new Date().toISOString().slice(0, 10);
-            const isSameDay = latestPrice.date.slice(0, 10) === today;
-
             const previousPrice =
                 game.prices.length > 1
                     ? Number(game.prices[game.prices.length - 2].price) / 100
                     : null;
 
+            // Check if target price has been reached
             const targetReached = currentPrice <= targetPrice;
 
+            // Check if the latest price change happened within 5 days
+            const latestPriceDate = new Date(latestPrice.date);
+
+            const priceChangedWithinFiveDays =
+                latestPriceDate >= fiveDaysAgo &&
+                latestPriceDate <= now;
+
+            // Check if price dropped within the last 5 days
             const priceDropped =
-                isSameDay &&
                 previousPrice !== null &&
-                currentPrice < previousPrice;
+                currentPrice < previousPrice &&
+                priceChangedWithinFiveDays;
 
             if (targetReached || priceDropped) {
                 notifyForGames.push(game);
             }
         });
-        // No games matching the target price
+
+        // No games matching the conditions
         if (notifyForGames.length === 0) {
             return NextResponse.json({
                 success: true,
-                message: "No games have reached their target price.",
+                message: "No games have reached their target price or had a recent discount.",
                 notified: 0
             });
         }
@@ -60,7 +73,7 @@ export async function POST(req: NextRequest) {
         const { data, error } = await resend.emails.send({
             from: "Steam Price Tracker <no-reply@codeheroes.online>",
             to: [process.env.ALERT_EMAIL!],
-            subject: `${notifyForGames.length} Steam Game(s) Reached Your Target Price!`,
+            subject: `${notifyForGames.length} Steam Game(s) Price Alert!`,
             html: htmlTemplateForEmail
         });
 
